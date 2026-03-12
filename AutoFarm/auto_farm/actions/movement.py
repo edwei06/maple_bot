@@ -2,14 +2,14 @@ import time
 import random
 
 from ..core.input_win import hold_key, release_key, press_key
-from ..core.timing import random_sleep, sleep_quick
+from ..core.timing import random_sleep, sleep_quick, human_random
 from ..core.keys import (
     SCAN_CODE_LEFT, SCAN_CODE_RIGHT, SCAN_CODE_DOWN, SCAN_CODE_SPACE, SCAN_CODE_D
 )
 
 
 def turn(direction_scancode: int, config: dict, is_extended: bool = False):
-    duration = random.uniform(config['turn_duration_min'], config['turn_duration_max'])
+    duration = human_random(config['turn_duration_min'], config['turn_duration_max'])
     end_time = time.time() + duration
     while time.time() < end_time:
         hold_key(direction_scancode, is_extended)

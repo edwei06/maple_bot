@@ -30,3 +30,15 @@ def is_stop_pressed() -> bool:
 def ensure_not_stopped():
     if is_stop_pressed():
         raise StopRequested()
+
+
+def reset_stop_latch():
+    """重置停止鎖存，允許 bot 重新啟動（GUI Start 前呼叫）。"""
+    global _STOP_LATCHED
+    _STOP_LATCHED = False
+
+
+def set_stop_latch():
+    """程式化觸發停止（等同按下 F12），供 GUI Stop 按鈕呼叫。"""
+    global _STOP_LATCHED
+    _STOP_LATCHED = True

@@ -5,6 +5,7 @@ SCAN_CODE_DOWN   = 0x50
 SCAN_CODE_V      = 0x2F
 SCAN_CODE_SPACE  = 0x39
 SCAN_CODE_D      = 0x20
+SCAN_CODE_F      = 0x21
 SCAN_CODE_G      = 0x22
 SCAN_CODE_A      = 0x1E
 
