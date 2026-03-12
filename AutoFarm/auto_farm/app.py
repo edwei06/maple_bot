@@ -1,49 +1,84 @@
-import time
 import random
 import json
-import copy
 
 from .config.profiles import load_profiles, select_profile
-from .core.keys import (
-    SCAN_CODE_LEFT, SCAN_CODE_RIGHT, SCAN_CODE_DOWN, SCAN_CODE_V,
-    SCAN_CODE_SPACE, SCAN_CODE_D, SCAN_CODE_G, SCAN_CODE_A,
-    SCAN_CODE_MAP,
-)
+from .core.keys import SCAN_CODE_V, SCAN_CODE_MAP
 from .core.timing import random_sleep, sleep_quick
 from .core.input_win import press_key
 from .actions.movement import drop_down
 from .core.hotkeys import StopRequested
-from .strategies import get_strategy  # 新增：策略注入點
+from .strategies import get_strategy
 
 
-def main():
-    # 1) 載入與選擇 Profile
-    profiles = load_profiles()
-    chosen_profile_name, config = select_profile(profiles)
+def _init_vision(config: dict):
+    """初始化視覺系統（若設定有啟用且相依套件已安裝）。回傳 VisionSystem 或 None。"""
+    vision_cfg = config.get('vision')
+    if not vision_cfg or not vision_cfg.get('enabled', False):
+        return None
 
-    # 2) 保留一份「預設副本」供重置用（避免在執行中汙染設定）
+    try:
+        from .vision import VisionSystem
+        vision = VisionSystem(vision_cfg)
+        if vision.enabled:
+            vision.start()
+            return vision
+        else:
+            print("[Vision] 視覺系統初始化後判定為未啟用（可能缺少模板或套件）")
+            return None
+    except Exception as e:
+        print(f"[Vision] 初始化失敗: {e}")
+        return None
+
+
+def run_bot(profile_name: str, config: dict):
+    """以指定 profile 執行 bot 主迴圈。由 GUI 或 CLI 呼叫。"""
+
     config_defaults = json.loads(json.dumps(config))  # 深拷貝
 
-    # 3) 初始化策略（依設定檔動態選擇）
     strategy_name = config.get('strategy', 'default')
     strategy = get_strategy(strategy_name)
     print(f"[策略] 使用: {strategy_name}")
 
+    # ── 視覺系統初始化 ──
+    vision = _init_vision(config)
+    if vision:
+        config['_vision'] = vision
+        print("[Vision] 視覺系統已啟動並注入策略")
+    else:
+        config['_vision'] = None
+
     current_layer = 1
     layer_count = config.get('layer_count', 1)
 
-    print("" + "=" * 40)
-    print(" 全自動掛機腳本已啟動 (v6 - 策略化 | 模組化 | F12 即時停止)")
+    print("=" * 40)
+    print(f" Profile: {profile_name}")
+    print(" 全自動掛機腳本已啟動 (v8 - Vision | F12 即時停止)")
     print("=" * 40)
     for i in range(5, 0, -1):
         print(f"{i}...")
         sleep_quick(1)
 
     cycle_count = 0
+    next_break_cycle = random.randint(
+        config.get('micro_break_cycle_min', 8),
+        config.get('micro_break_cycle_max', 15),
+    )
+
     while True:
         try:
             cycle_count += 1
             print(f"===== 第 {cycle_count} 輪循環 | 當前樓層: {current_layer}/{layer_count} =====")
+
+            # — 微休息：模擬人類短暫停頓（看螢幕、思考等）
+            if cycle_count >= next_break_cycle:
+                duration_min = config.get('micro_break_duration_min', 2.0)
+                duration_max = config.get('micro_break_duration_max', 7.0)
+                print("  -> [微休息] 暫停中...")
+                random_sleep(duration_min, duration_max)
+                next_break_cycle = cycle_count + random.randint(
+                    config.get('micro_break_cycle_min', 8),
+                    config.get('micro_break_cycle_max', 15),
+                )
 
             # — A) 依樓層放置召喚物（若設定有啟用）
             summon_info = config.get("summon_skills")
@@ -57,14 +92,12 @@ def main():
                         random_sleep(config['action_delay_min'], config['action_delay_max'])
                     else:
                         print(f"    - [警告] 設定中的按鍵 '{key_char}' 未在 SCAN_CODE_MAP 找到。")
-                # 避免同輪重複放置
                 summon_info["place_on_layer"] = -1
 
             # — B) 【策略】清怪/跑圖/來回衝刺等客製化流程
             roamed, new_layer = strategy.run(config, current_layer)
             if roamed:
-                current_layer = new_layer  # 跑圖結束回到 1 樓
-                # 重置召喚物放置樓層回預設
+                current_layer = new_layer
                 if config.get("summon_skills") and config_defaults.get("summon_skills"):
                     config["summon_skills"]["place_on_layer"] = config_defaults["summon_skills"].get("place_on_layer", -1)
                 random_sleep(1.0, 1.5)
@@ -99,15 +132,42 @@ def main():
             if current_layer == 1 and config.get("summon_skills") and config_defaults.get("summon_skills"):
                 config["summon_skills"]["place_on_layer"] = config_defaults["summon_skills"].get("place_on_layer", -1)
 
+            # — F) 回城卷軸：指定輪次結束後按回城鍵並停止腳本
+            recall_at = config.get('town_recall_at_cycle', 0)
+            if recall_at > 0 and cycle_count >= recall_at:
+                recall_key = config.get('town_recall_key', 'j').lower()
+                if recall_key in SCAN_CODE_MAP:
+                    print(f"  -> [回城] 第 {cycle_count} 輪完成，使用回城卷軸 ('{recall_key}')...")
+                    random_sleep(2.5, 3.0)
+                    press_key(SCAN_CODE_MAP[recall_key])
+                    print("  -> [回城] 完成，腳本自動停止。")
+                else:
+                    print(f"  -> [警告] 回城鍵 '{recall_key}' 不在按鍵對照表中，略過回城。")
+                break
+
         except KeyboardInterrupt:
             print("[!] 偵測到 CTRL+C，腳本已安全停止。")
             break
         except StopRequested:
-            print("[!] 偵測到 F12 即時停止，腳本已安全停止。")
+            print("[!] 停止請求，腳本已安全停止。")
             break
         except Exception as e:
-            print(f"[!] 腳本因錯誤或安全機制停止: {e}")
+            print(f"[!] 腳本因錯誤停止: {e}")
             break
+
+    # ── 清理視覺系統 ──
+    if vision:
+        try:
+            vision.stop()
+        except Exception:
+            pass
+
+
+def main():
+    """CLI 進入點（向下相容 auto_farm_launch.py）。"""
+    profiles = load_profiles()
+    chosen_profile_name, config = select_profile(profiles)
+    run_bot(chosen_profile_name, config)
 
 
 if __name__ == "__main__":
