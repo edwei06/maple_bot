@@ -13,18 +13,20 @@ def load_profiles():
                 "strategy": "dash_loop",
                 "layer_count": 1,
                 "summon_skills": {"place_on_layer": 1, "keys": ["2"]},
+                "timed_skills": [
+                    {"key": "2", "interval": [58, 68], "comment": "放置技能，冷卻56秒"}
+                ],
+                "chance_skills": [
+                    {"key": "g", "chance": 0.2},
+                    {"key": "f", "chance": 0.1},
+                    {"key": "shift", "chance": 0.35}
+                ],
                 "dash_loop": {
                     "cycles": 6,
                     "right_double_dashes": [2, 3],
                     "left_double_dashes": [2, 3],
                     "between_double_dashes_delay": [0.35, 0.55],
-                    "between_sides_delay": [0.3, 0.5],
-                    "deployables": {
-                        "keys": ["2"],
-                        "chance": 0.3,
-                        "min_interval_dashes": 2,
-                        "press_delay": [0.15, 0.25]
-                    }
+                    "between_sides_delay": [0.3, 0.5]
                 },
                 "vision": {
                     "enabled": False,
@@ -47,8 +49,12 @@ def load_profiles():
                 "turn_hesitation_max": 0.3,
                 "secondary_attack_probability": 0.12,
                 "mispress_probability": 0.03,
-                "town_recall_at_cycle": 0,
+                "town_recall_seconds": 0,
                 "town_recall_key": "j",
+                "discord": {
+                    "webhook_url": "",
+                    "notify_on_recall": True
+                },
             },
         }
         with open(profiles_filename, 'w', encoding='utf-8') as f:

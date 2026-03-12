@@ -1,5 +1,6 @@
 import random
 import json
+import time
 
 from .config.profiles import load_profiles, select_profile
 from .core.keys import SCAN_CODE_V, SCAN_CODE_MAP
@@ -30,6 +31,43 @@ def _init_vision(config: dict):
         return None
 
 
+def _notify_discord(config: dict, elapsed: float, cycle_count: int):
+    """回城後發送 Discord webhook 通知。"""
+    discord_cfg = config.get('discord', {})
+    if not discord_cfg.get('notify_on_recall') or not discord_cfg.get('webhook_url'):
+        return
+    try:
+        from .notifications.discord import send_discord_notification
+        mins = int(elapsed // 60)
+        msg = f"[AutoFarm] Bot 已回城（掛機 {mins} 分鐘, {cycle_count} 輪）"
+        if send_discord_notification(discord_cfg['webhook_url'], msg):
+            print("[Discord] 通知已發送")
+    except Exception as e:
+        print(f"[Discord] 通知失敗: {e}")
+
+
+def _init_timed_skills(config: dict):
+    """初始化定時技能的計時器狀態，注入到 config['_timed_skills_state']。"""
+    now = time.monotonic()
+    config['_bot_start_time'] = now
+
+    timed_skills = config.get('timed_skills', [])
+    timed_state = {}
+    for skill in timed_skills:
+        key = skill.get('key', '')
+        if not key:
+            continue
+        interval = skill.get('interval', [60, 70])
+        # 首次施放：啟動後 3~8 秒內（讓角色先站定）
+        timed_state[key] = {
+            'interval': interval,
+            'next_cast': now + random.uniform(3, 8),
+        }
+        print(f"  [定時技能] '{key}' 間隔 {interval[0]}~{interval[1]}s")
+
+    config['_timed_skills_state'] = timed_state
+
+
 def run_bot(profile_name: str, config: dict):
     """以指定 profile 執行 bot 主迴圈。由 GUI 或 CLI 呼叫。"""
 
@@ -38,6 +76,9 @@ def run_bot(profile_name: str, config: dict):
     strategy_name = config.get('strategy', 'default')
     strategy = get_strategy(strategy_name)
     print(f"[策略] 使用: {strategy_name}")
+
+    # ── 定時技能初始化 ──
+    _init_timed_skills(config)
 
     # ── 視覺系統初始化 ──
     vision = _init_vision(config)
@@ -50,9 +91,14 @@ def run_bot(profile_name: str, config: dict):
     current_layer = 1
     layer_count = config.get('layer_count', 1)
 
+    # 回城時間
+    recall_seconds = config.get('town_recall_seconds', 0)
+    if recall_seconds > 0:
+        print(f"[回城] 將在 {recall_seconds} 秒後自動回城")
+
     print("=" * 40)
     print(f" Profile: {profile_name}")
-    print(" 全自動掛機腳本已啟動 (v8 - Vision | F12 即時停止)")
+    print(" 全自動掛機腳本已啟動 (v9 | F12 即時停止)")
     print("=" * 40)
     for i in range(5, 0, -1):
         print(f"{i}...")
@@ -132,18 +178,22 @@ def run_bot(profile_name: str, config: dict):
             if current_layer == 1 and config.get("summon_skills") and config_defaults.get("summon_skills"):
                 config["summon_skills"]["place_on_layer"] = config_defaults["summon_skills"].get("place_on_layer", -1)
 
-            # — F) 回城卷軸：指定輪次結束後按回城鍵並停止腳本
-            recall_at = config.get('town_recall_at_cycle', 0)
-            if recall_at > 0 and cycle_count >= recall_at:
-                recall_key = config.get('town_recall_key', 'j').lower()
-                if recall_key in SCAN_CODE_MAP:
-                    print(f"  -> [回城] 第 {cycle_count} 輪完成，使用回城卷軸 ('{recall_key}')...")
-                    random_sleep(2.5, 3.0)
-                    press_key(SCAN_CODE_MAP[recall_key])
-                    print("  -> [回城] 完成，腳本自動停止。")
-                else:
-                    print(f"  -> [警告] 回城鍵 '{recall_key}' 不在按鍵對照表中，略過回城。")
-                break
+            # — F) 時間制回城：超過設定秒數後按回城鍵並停止腳本
+            if recall_seconds > 0:
+                elapsed = time.monotonic() - config['_bot_start_time']
+                if elapsed >= recall_seconds:
+                    recall_key = config.get('town_recall_key', 'j').lower()
+                    if recall_key in SCAN_CODE_MAP:
+                        mins = int(elapsed // 60)
+                        print(f"  -> [回城] 已掛機 {mins} 分鐘（{cycle_count} 輪），"
+                              f"使用回城卷軸 ('{recall_key}')...")
+                        random_sleep(2.5, 3.0)
+                        press_key(SCAN_CODE_MAP[recall_key])
+                        print("  -> [回城] 完成，腳本自動停止。")
+                        _notify_discord(config, elapsed, cycle_count)
+                    else:
+                        print(f"  -> [警告] 回城鍵 '{recall_key}' 不在按鍵對照表中，略過回城。")
+                    break
 
         except KeyboardInterrupt:
             print("[!] 偵測到 CTRL+C，腳本已安全停止。")

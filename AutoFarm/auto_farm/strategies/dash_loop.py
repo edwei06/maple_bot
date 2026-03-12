@@ -1,4 +1,5 @@
 import random
+import time
 from typing import Tuple, Union, List
 
 from ..core.timing import random_sleep
@@ -77,57 +78,41 @@ class DashLoopStrategy(BaseStrategy):
         no_monster_max_idle = int(vision_cfg.get('no_monster_max_idle_cycles', 3))
         vision_check_chance = vision_cfg.get('vision_check_chance', 0.6)
 
-        # 在 dash 之間隨機放置放置物（可選）
-        deploy_cfg = dl.get('deployables')
-        deploy_cd = 0  # 冷卻（以「double_dash 次數」為單位）
-
         # 視覺統計
         idle_cycles = 0  # 連續無怪物閒置計數
 
-        def maybe_place_deployable():
-            nonlocal deploy_cd
-            if not deploy_cfg:
-                return
-            keys = [k for k in deploy_cfg.get('keys', []) if k in SCAN_CODE_MAP]
-            if not keys:
-                return
-            chance = float(deploy_cfg.get('chance', 0.0))
-            press_delay = deploy_cfg.get('press_delay', [
-                config.get('action_delay_min', 0.4),
-                config.get('action_delay_max', 0.7),
-            ])
-            min_interval = int(deploy_cfg.get('min_interval_dashes', 0))
+        # 按鍵延遲
+        press_delay = [config.get('action_delay_min', 0.3),
+                       config.get('action_delay_max', 0.7)]
 
-            if random.random() < 0.2:
-                sc = SCAN_CODE_MAP['g']
-                random_sleep(press_delay[0], press_delay[1])
-                press_key(sc)
-                random_sleep(press_delay[0], press_delay[1])
-            if random.random() < 0.1:
-                sc = SCAN_CODE_MAP['f']
-                random_sleep(press_delay[0], press_delay[1])
-                press_key(sc)
-                random_sleep(press_delay[0], press_delay[1])
-            if random.random() < 0.35:
-                random_sleep(press_delay[0], press_delay[1])
-                sc = SCAN_CODE_MAP['shift']
-                press_key(sc)
-                random_sleep(press_delay[0], press_delay[1])
-
-            # 冷卻處理
-            if deploy_cd > 0:
-                deploy_cd -= 1
+        def check_timed_skills():
+            """檢查並施放到期的定時技能（基於冷卻時間）。"""
+            state = config.get('_timed_skills_state', {})
+            if not state:
                 return
+            now = time.monotonic()
+            for key, info in state.items():
+                if now >= info['next_cast'] and key in SCAN_CODE_MAP:
+                    random_sleep(press_delay[0], press_delay[1])
+                    press_key(SCAN_CODE_MAP[key])
+                    random_sleep(press_delay[0], press_delay[1])
+                    interval = info['interval']
+                    info['next_cast'] = now + random.uniform(interval[0], interval[1])
+                    wait_sec = info['next_cast'] - now
+                    print(f"    - [定時技能] 施放 '{key}'，下次 {wait_sec:.0f}s 後")
 
-            # 機率觸發
-            if random.random() < chance:
-                key = random.choice(keys)
-                sc = SCAN_CODE_MAP[key]
-                random_sleep(press_delay[0], press_delay[1])
-                print(f"    - 在 dash 間插入放置物鍵 '{key}'")
-                press_key(sc)
-                random_sleep(press_delay[0], press_delay[1])
-                deploy_cd = max(min_interval, 0)
+        def check_chance_skills():
+            """機率施放技能（可設定的隨機觸發按鍵）。"""
+            skills = config.get('chance_skills', [])
+            if not skills:
+                return
+            for skill in skills:
+                key = skill.get('key', '')
+                chance = float(skill.get('chance', 0))
+                if key in SCAN_CODE_MAP and random.random() < chance:
+                    random_sleep(press_delay[0], press_delay[1])
+                    press_key(SCAN_CODE_MAP[key])
+                    random_sleep(press_delay[0], press_delay[1])
 
         def maybe_filler_attack():
             """在 dash 之間偶爾插入額外攻擊鍵（主攻 D 或副攻 F），模擬人類補刀。"""
@@ -240,7 +225,8 @@ class DashLoopStrategy(BaseStrategy):
                 maybe_mispress()
                 double_dash()
                 maybe_filler_attack()
-                maybe_place_deployable()
+                check_timed_skills()
+                check_chance_skills()
                 random_sleep(between_dd[0], between_dd[1])
 
                 # 在 dash 之間偶爾檢查物品（人類會邊打邊撿）
