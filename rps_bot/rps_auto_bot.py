@@ -447,7 +447,7 @@ def script_loss():
     focus_target_window_if_needed()
     wait_with_cancel(1.0); press('c')
     wait_with_cancel(1); press('c')
-    wait_with_cancel(1); press('down')
+    wait_with_cancel(1.5); press('down')
     wait_with_cancel(1); press('c')
     wait_with_cancel(1); press_times('left', 2)
     wait_with_cancel(1); press('enter')
